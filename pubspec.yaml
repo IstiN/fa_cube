@@ -1,5 +1,6 @@
 name: fa_cube
-description: fa_cube: declarative command sandboxing for agent harnesses (policy engine + kernel backends: macOS sandbox-exec, Linux unshare, Windows Job Object).
+description: >-
+  fa_cube - declarative command sandboxing for agent harnesses (policy engine + kernel backends: macOS sandbox-exec, Linux unshare, Windows Job Object).
 version: 0.0.1-dev.1
 homepage: https://github.com/IstiN/fa_cube
 
