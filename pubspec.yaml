@@ -7,6 +7,20 @@ homepage: https://github.com/IstiN/fa_cube
 environment:
   sdk: '>=3.12.0 <4.0.0'
 
+dependencies:
+  crypto: ^3.0.3
+  fa_exec_env: ^0.0.1-dev.1
+  http: ^1.6.0
+  yaml: ^3.1.3
+
+# fa_exec_env is not published yet (owner-side first publish); resolve it
+# from git until then. Drop this block once it is on pub.dev.
+dependency_overrides:
+  fa_exec_env:
+    git:
+      url: https://github.com/IstiN/fa_exec_env.git
+      ref: feat/extract-exec-env-foundation
+
 dev_dependencies:
   coverage: ^1.15.1
   lints: ^6.1.0
