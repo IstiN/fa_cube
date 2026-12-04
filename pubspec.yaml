@@ -19,7 +19,7 @@ dependency_overrides:
   fa_exec_env:
     git:
       url: https://github.com/IstiN/fa_exec_env.git
-      ref: feat/extract-exec-env-foundation
+      ref: main
 
 dev_dependencies:
   coverage: ^1.15.1
