@@ -24,7 +24,8 @@ import 'policy_engine.dart';
 import 'sandboxed_shell.dart';
 
 /// An [ExecutionEnv] confined by a cube's policies.
-final class SandboxedExecutionEnv implements ExecutionEnv, BackgroundShell {
+final class SandboxedExecutionEnv
+    implements ExecutionEnv, BackgroundShell, ShellFlavorReporting {
   /// Creates a sandboxed view over [delegate]. A non-null [spec] is
   /// enforced immediately; `null` starts in passthrough mode (as after
   /// [clearSpec]) — [updateSpec] swaps a cube in later.
@@ -78,6 +79,10 @@ final class SandboxedExecutionEnv implements ExecutionEnv, BackgroundShell {
   /// The spec currently enforced, or `null` in passthrough mode.
   CubeSpec? get activeSpec => _shellActiveSpec;
 
+  /// The wrapped environment, exposed so outer decorators can traverse the
+  /// real env chain without weakening cube policy or duplicating live state.
+  ExecutionEnv get delegate => _delegate;
+
   /// The backend the shell actually executes with (`null` = passthrough or
   /// a refused kernel spec): hosts display/audit what actually ran.
   CubeBackendMode? get effectiveBackend => _shell.effectiveBackend;
@@ -113,6 +118,18 @@ final class SandboxedExecutionEnv implements ExecutionEnv, BackgroundShell {
       return bg.backgroundJobsSupported;
     }
     return false;
+  }
+
+  /// gh-2497: the cube constrains WHAT runs, not which shell binary is
+  /// behind `sh` — the flavor forwards through the delegate; a
+  /// non-reporting delegate answers the honest `unknown`.
+  @override
+  Future<ShellFlavor> shellFlavor() async {
+    final delegate = _delegate;
+    if (delegate case final ShellFlavorReporting reporting) {
+      return reporting.shellFlavor();
+    }
+    return ShellFlavor.unknown;
   }
 
   @override
