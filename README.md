@@ -19,8 +19,7 @@ Extracted from
 (`lib/src/cube`).
 
 > **Dependency:** `fa_exec_env` is not on pub.dev yet; `pubspec.yaml`
-> carries a `dependency_overrides` path entry (`../fa_exec_env`) until the
-> owner publishes it.
+> carries a `dependency_overrides` git entry until the owner publishes it.
 
 ## Quality gates
 

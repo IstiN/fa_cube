@@ -14,10 +14,12 @@ dependencies:
   yaml: ^3.1.3
 
 # fa_exec_env is not published yet (owner-side first publish); resolve it
-# from the sibling checkout until then. Drop this block once it is on pub.dev.
+# from git until then. Drop this block once it is on pub.dev.
 dependency_overrides:
   fa_exec_env:
-    path: ../fa_exec_env
+    git:
+      url: https://github.com/IstiN/fa_exec_env.git
+      ref: feat/extract-exec-env-foundation
 
 dev_dependencies:
   coverage: ^1.15.1
