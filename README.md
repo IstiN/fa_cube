@@ -2,10 +2,25 @@
 
 fa_cube: declarative command sandboxing for agent harnesses (policy engine + kernel backends: macOS sandbox-exec, Linux unshare, Windows Job Object).
 
-> **Status:** scaffold — the code is being extracted from
-> [flutter_agent_harness](https://github.com/IstiN/flutter_agent_harness)
-> (issue-tracked); this repo carries the full quality-gate chain from day
-> one so the extraction PR lands on green rails.
+## Contents
+
+- `package:fa_cube/fa_cube.dart` — pure Dart: `CubeSpec` manifests
+  (tools / network / fs / env / resources / cache), `CubePolicyEngine`,
+  `SandboxedExecutionEnv` / `SandboxedShell` over any `ExecutionEnv`
+  (from [`fa_exec_env`](https://github.com/IstiN/fa_exec_env)), the kernel
+  backends (macOS `sandbox-exec`, Linux `unshare`, Windows Job Object
+  descriptor), the cube registry and network gate.
+- `package:fa_cube/io.dart` — `LocalCubeFsProbe`, the `dart:io` symlink probe.
+- `schema/cube_schema.json` and [docs/cubes.md](docs/cubes.md) — the manifest
+  contract and user guide.
+
+Extracted from
+[flutter_agent_harness](https://github.com/IstiN/flutter_agent_harness)
+(`lib/src/cube`).
+
+> **Dependency:** `fa_exec_env` is not on pub.dev yet; `pubspec.yaml`
+> carries a `dependency_overrides` path entry (`../fa_exec_env`) until the
+> owner publishes it.
 
 ## Quality gates
 
