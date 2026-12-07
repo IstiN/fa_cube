@@ -54,7 +54,7 @@ final class CubeAgentToolPolicy {
   /// manifests without the section keep byte-identical keys.
   Map<String, Object?>? toCanonicalMap() => restricts
       ? {
-          if (allow != null) 'allow': [...allow!]..sort(),
+          if (allow case final allowed?) 'allow': [...allowed]..sort(),
           'deny': [...deny]..sort(),
         }
       : null;
