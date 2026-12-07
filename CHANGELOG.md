@@ -8,3 +8,6 @@
   config/policy engine, sandboxed env/shell, kernel backends, registry,
   network gate, `schema/cube_schema.json`, `docs/cubes.md` and the unit
   suite. `LocalCubeFsProbe` now lives in `lib/io.dart`.
+- Synced with flutter_agent_harness `origin/main` (cb1c94b170): fs-policy /
+  fs-guard / sandboxed env+shell / macOS profile updates; shell-flavor
+  forwarding test.

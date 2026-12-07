@@ -17,6 +17,8 @@ import '../config/cube_spec.dart';
 import '../config/fs_policy.dart';
 import 'cube_backend.dart';
 
+typedef IntCubeMountPair = (int, CubeMount);
+
 /// The macOS backend: SBPL profile generation plus `sandbox-exec` wrapping.
 final class MacOsSandboxBackend
     implements CubeSandboxBackend, CubeProfileStaging {
@@ -90,6 +92,11 @@ final class MacOsSandboxBackend
     for (final mount in _deepestLast(mounts)) {
       _mountRules(buffer, mount);
     }
+    // Host protections emit LAST: the kernel applies the last matching rule
+    // per class, so no workspace or mount allow can re-open them.
+    for (final mount in spec.filesystem.protectedMounts) {
+      _protectedRules(buffer, mount);
+    }
     buffer.writeln(
       spec.network.allowsAnyNetwork ? '(allow network*)' : '(deny network*)',
     );
@@ -157,9 +164,11 @@ void _allowWorkspaceWrites(StringBuffer buffer, String workspace) {
 /// must stay after its ro twin so its allows win per class (E2).
 List<CubeMount> _deepestLast(List<CubeMount> mounts) {
   final indexed = [for (var i = 0; i < mounts.length; i++) (i, mounts[i])];
-  int byDeepestLast((int, CubeMount) a, (int, CubeMount) b) {
-    final byLength = a.$2.path.length.compareTo(b.$2.path.length);
-    return byLength != 0 ? byLength : a.$1.compareTo(b.$1);
+  int byDeepestLast(IntCubeMountPair a, IntCubeMountPair b) {
+    final (aIndex, aMount) = a;
+    final (bIndex, bMount) = b;
+    final byLength = aMount.path.length.compareTo(bMount.path.length);
+    return byLength != 0 ? byLength : aIndex.compareTo(bIndex);
   }
 
   indexed.sort(byDeepestLast);
@@ -202,6 +211,19 @@ void _mountRules(StringBuffer buffer, CubeMount mount) {
         buffer
           ..writeln('(allow file-read* (subpath "$path"))')
           ..writeln('(allow file-write* (subpath "$path"))');
+    }
+  }
+}
+
+/// SBPL clamps for one host-protected path: `deny` loses reads and
+/// writes, `ro` loses writes. Never an allow — protections only narrow.
+void _protectedRules(StringBuffer buffer, CubeMount mount) {
+  for (final path in _resolvedVariants(mount.path)) {
+    if (mount.access == CubePathAccess.deny) {
+      buffer.writeln('(deny file-read* (subpath "$path"))');
+    }
+    if (mount.access != CubePathAccess.readWrite) {
+      buffer.writeln('(deny file-write* (subpath "$path"))');
     }
   }
 }

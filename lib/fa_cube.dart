@@ -15,6 +15,7 @@ export 'src/backends/linux_unshare.dart';
 export 'src/backends/macos_sandbox.dart';
 export 'src/backends/no_op_backend.dart';
 export 'src/backends/windows_job.dart';
+export 'src/config/agent_tool_policy.dart';
 export 'src/config/cache_policy.dart';
 export 'src/config/cube_presets.dart';
 export 'src/config/cube_settings.dart';

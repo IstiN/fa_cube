@@ -31,6 +31,9 @@ import '../config/cube_spec.dart';
 import '../config/fs_policy.dart';
 import 'package:fa_exec_env/fa_exec_env.dart';
 
+typedef AccessResolved = ({CubePathAccess access, String? resolved});
+typedef FileErrorStringPair = (FileError?, String);
+
 /// A [FileSystem] whose operations are gated by a cube's filesystem policy.
 ///
 /// The policy is consulted per operation, so a spec swapped at runtime is
@@ -69,19 +72,20 @@ final class CubeFsGuard implements FileSystem {
   /// paths against the real root).
   CubeFsPolicy get _policy => _workspaceRoot == null
       ? spec.filesystem
-      : CubeFsPolicy(workspace: _workspaceRoot, mounts: spec.filesystem.mounts);
+      : spec.filesystem.withWorkspace(_workspaceRoot);
+
+  /// [path] made absolute against the delegate cwd.
+  String _absolute(String path) =>
+      path.startsWith('/') ? path : '${_delegate.cwd}/$path';
 
   /// The access level for [path] plus — with a probe — the resolved
   /// canonical path to open, with relative paths resolved against the
   /// delegate cwd first.
-  ({CubePathAccess access, String? resolved}) _accessFor(String path) {
-    final resolved = path.startsWith('/') ? path : '${_delegate.cwd}/$path';
-    return _policy.accessForResolved(
-      resolved,
-      homeDir: _homeDir,
-      probe: _pathProbe,
-    );
-  }
+  AccessResolved _accessFor(String path) => _policy.accessForResolved(
+    _absolute(path),
+    homeDir: _homeDir,
+    probe: _pathProbe,
+  );
 
   /// The guard-prefixed denial message for [path] at [access].
   String _message(String path, CubePathAccess access) =>
@@ -134,6 +138,17 @@ final class CubeFsGuard implements FileSystem {
   }) {
     final (error, target) = _writeCheck(path);
     if (error != null) return Future.value(Err(error));
+    if (recursive &&
+        _policy.protectsWithin(_absolute(target), homeDir: _homeDir)) {
+      return Future.value(
+        Err(
+          FileError(
+            FileErrorCode.permissionDenied,
+            'fa_cube[${spec.name}]: $path contains a protected path',
+          ),
+        ),
+      );
+    }
     return _delegate.remove(target, recursive: recursive, force: force);
   }
 
@@ -195,7 +210,7 @@ final class CubeFsGuard implements FileSystem {
   /// The `permissionDenied` error for a refused write to [path], plus the
   /// path to open (the resolved target when a probe is active), or a null
   /// error when the write may proceed.
-  (FileError?, String) _writeCheck(String path) {
+  FileErrorStringPair _writeCheck(String path) {
     final (:access, :resolved) = _accessFor(path);
     if (access != CubePathAccess.readWrite) {
       return (
@@ -210,7 +225,7 @@ final class CubeFsGuard implements FileSystem {
   /// reads vanish, they never reveal the path exists — plus the path to
   /// open (the resolved target when a probe is active), or a null error
   /// when the read may proceed.
-  (FileError?, String) _readCheck(String path) {
+  FileErrorStringPair _readCheck(String path) {
     final (:access, :resolved) = _accessFor(path);
     if (access == CubePathAccess.deny) {
       return (

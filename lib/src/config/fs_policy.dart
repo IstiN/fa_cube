@@ -34,6 +34,9 @@ import 'package:yaml/yaml.dart';
 
 import 'package:fa_exec_env/fa_exec_env.dart';
 
+typedef ResolvedPathAccess = ({CubePathAccess access, String? resolved});
+typedef PathSegmentsHead = (List<String>, List<String>);
+
 /// One symlink-probe result for a path component:
 ///
 /// - `(isLink: false, target: null)` — a regular file or directory.
@@ -95,7 +98,11 @@ final class CubeMount {
 /// The `spec.filesystem:` section: workspace root plus mount overrides.
 final class CubeFsPolicy {
   /// Creates a policy; [workspace] must be absolute (enforced at parse).
-  const CubeFsPolicy({this.workspace = '/workspace', this.mounts = const []});
+  const CubeFsPolicy({
+    this.workspace = '/workspace',
+    this.mounts = const [],
+    this.protectedMounts = const [],
+  });
 
   /// The read/write root; everything outside it is denied unless a mount
   /// grants access.
@@ -103,6 +110,50 @@ final class CubeFsPolicy {
 
   /// Mount overrides, longest prefix wins over [workspace].
   final List<CubeMount> mounts;
+
+  /// Host-protected paths: clamps the host adds on top of the manifest
+  /// (the session store, the cube's own manifests). They never come from
+  /// yaml and only ever NARROW access — a protected `ro` path stays
+  /// unwritable and a protected `deny` path unreadable no matter which
+  /// workspace or (deeper) mount would grant it.
+  final List<CubeMount> protectedMounts;
+
+  /// A copy rooted at [root] instead of [workspace], keeping the mounts and
+  /// the host protections (the cube's `/workspace` is realized as the
+  /// process cwd).
+  CubeFsPolicy withWorkspace(String root) => CubeFsPolicy(
+    workspace: root,
+    mounts: mounts,
+    protectedMounts: protectedMounts,
+  );
+
+  /// A copy with [extra] host-protected paths appended.
+  CubeFsPolicy withProtectedMounts(List<CubeMount> extra) => CubeFsPolicy(
+    workspace: workspace,
+    mounts: mounts,
+    protectedMounts: List.unmodifiable([...protectedMounts, ...extra]),
+  );
+
+  /// The most restrictive host protection covering [path] (lexically
+  /// resolved; relative paths against [workspace]), or `null` when no
+  /// protected path covers it.
+  CubePathAccess? protectedAccessFor(String path, {String? homeDir}) {
+    final target = _resolve(path, homeDir: homeDir);
+    return target == null ? null : _protectedClamp(target, homeDir: homeDir);
+  }
+
+  /// Whether a narrowing host protection lives at or below [path] — a
+  /// recursive removal of [path] would destroy it.
+  bool protectsWithin(String path, {String? homeDir}) {
+    final root = _resolve(path, homeDir: homeDir);
+    if (root == null) return false;
+    return protectedMounts.any((mount) {
+      final base = _resolve(mount.path, homeDir: homeDir);
+      return mount.access != CubePathAccess.readWrite &&
+          base != null &&
+          _within(base, root);
+    });
+  }
 
   /// Parses the `spec.filesystem:` section. `null` (section absent) yields
   /// the default: workspace `/workspace`, no mounts.
@@ -182,7 +233,7 @@ final class CubeFsPolicy {
   /// swapped between this check and the delegate's open. That window is a
   /// swap, not a standing symlink — closing it entirely needs the file
   /// tools to run inside the sandboxed worker.
-  ({CubePathAccess access, String? resolved}) accessForResolved(
+  ResolvedPathAccess accessForResolved(
     String path, {
     String? homeDir,
     CubeFsProbe? probe,
@@ -198,7 +249,12 @@ final class CubeFsPolicy {
     }
     final head = _splitHead(path, homeDir: homeDir);
     if (head == null) return (access: CubePathAccess.deny, resolved: null);
-    final resolved = _resolveReal(head: head.$1, rest: head.$2, probe: probe);
+    final (headSegments, restSegments) = head;
+    final resolved = _resolveReal(
+      head: headSegments,
+      rest: restSegments,
+      probe: probe,
+    );
     if (resolved == null) return (access: CubePathAccess.deny, resolved: null);
     return (access: _classify(resolved, homeDir: homeDir), resolved: resolved);
   }
@@ -254,7 +310,7 @@ final class CubeFsPolicy {
   /// the roots, and firmware symlinks (`/tmp` → `/private/tmp`) live in
   /// them, not below — resolving them would split the verdict from the
   /// mounts' own spelling. `null` per [_resolve]'s unresolvable rules.
-  (List<String>, List<String>)? _splitHead(String raw, {String? homeDir}) {
+  PathSegmentsHead? _splitHead(String raw, {String? homeDir}) {
     final path = raw.trim();
     if (path.isEmpty) return null;
     final home = homeDir?.trim();
@@ -276,10 +332,7 @@ final class CubeFsPolicy {
   /// The absolute-path branch of [_splitHead]: find the longest configured
   /// root (workspace or mount) that lexically prefixes [path] — that prefix
   /// is the trusted head — and return it with the remaining components.
-  (List<String>, List<String>) _splitAbsoluteHead(
-    String path, {
-    String? homeDir,
-  }) {
+  PathSegmentsHead _splitAbsoluteHead(String path, {String? homeDir}) {
     var head = const <String>[];
     var bestLength = -1;
     final roots = [workspace, ...mounts.map((mount) => mount.path)];
@@ -293,8 +346,37 @@ final class CubeFsPolicy {
     return (head, _components(path).sublist(head.length));
   }
 
-  /// The longest-mount-else-workspace verdict for a fully resolved [target].
+  /// The verdict for a fully resolved [target]: the longest-mount-else-
+  /// workspace access, clamped by every host protection covering it.
   CubePathAccess _classify(String target, {String? homeDir}) {
+    final base = _mountVerdict(target, homeDir: homeDir);
+    final clamp = _protectedClamp(target, homeDir: homeDir);
+    if (clamp == null) return base;
+    return _restrictiveness(clamp) > _restrictiveness(base) ? clamp : base;
+  }
+
+  /// The most restrictive [protectedMounts] entry covering [target].
+  CubePathAccess? _protectedClamp(String target, {String? homeDir}) {
+    CubePathAccess? clamp;
+    for (final mount in protectedMounts) {
+      final base = _resolve(mount.path, homeDir: homeDir);
+      if (base == null || !_within(target, base)) continue;
+      if (clamp == null ||
+          _restrictiveness(mount.access) > _restrictiveness(clamp)) {
+        clamp = mount.access;
+      }
+    }
+    return clamp;
+  }
+
+  static int _restrictiveness(CubePathAccess access) => switch (access) {
+    CubePathAccess.readWrite => 0,
+    CubePathAccess.readOnly => 1,
+    CubePathAccess.deny => 2,
+  };
+
+  /// The longest-mount-else-workspace verdict for a fully resolved [target].
+  CubePathAccess _mountVerdict(String target, {String? homeDir}) {
     CubeMount? best;
     var bestLength = -1;
     for (final mount in mounts) {

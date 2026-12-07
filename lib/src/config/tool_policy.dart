@@ -58,8 +58,8 @@ final class CubeToolPolicy {
       }
     }
     return CubeToolPolicy(
-      allow: _parseEntries(node['allow'], 'cube.spec.tools.allow'),
-      deny: _parseEntries(node['deny'], 'cube.spec.tools.deny'),
+      allow: parseEntries(node['allow'], 'cube.spec.tools.allow'),
+      deny: parseEntries(node['deny'], 'cube.spec.tools.deny'),
     );
   }
 
@@ -86,7 +86,9 @@ final class CubeToolPolicy {
         commandWords.codeUnitAt(entry.length) == 0x20; // space boundary
   }
 
-  static Set<String> _parseEntries(Object? node, String where) {
+  /// Parses an optional yaml list of non-empty strings at [where] (absent =
+  /// empty set) — shared by the cube's string-set sections.
+  static Set<String> parseEntries(Object? node, String where) {
     if (node == null) return const {};
     if (node is! YamlList) {
       throw ConfigException('$where: must be a list of strings');

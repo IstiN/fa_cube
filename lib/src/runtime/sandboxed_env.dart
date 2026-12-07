@@ -24,7 +24,8 @@ import 'policy_engine.dart';
 import 'sandboxed_shell.dart';
 
 /// An [ExecutionEnv] confined by a cube's policies.
-final class SandboxedExecutionEnv implements ExecutionEnv, BackgroundShell {
+final class SandboxedExecutionEnv
+    implements ExecutionEnv, BackgroundShell, ShellFlavorReporting {
   /// Creates a sandboxed view over [delegate]. A non-null [spec] is
   /// enforced immediately; `null` starts in passthrough mode (as after
   /// [clearSpec]) — [updateSpec] swaps a cube in later.
@@ -43,6 +44,12 @@ final class SandboxedExecutionEnv implements ExecutionEnv, BackgroundShell {
   /// spec sets `allowDegrade: true`, in which case it runs in pure policy
   /// mode, announced through [onWarning] with a loud `fa_cube[<name>]:`
   /// line. `effectiveBackend` reports what actually runs.
+  ///
+  /// [protectedPaths] are host clamps applied on top of EVERY spec this env
+  /// enforces (see [CubeSpec.withHostProtections]): e.g. the session store
+  /// as `deny` and the project's cube manifests as `ro`. Relative paths
+  /// resolve against the delegate cwd. The manifest the spec was read from
+  /// is always pinned read-only as well.
   SandboxedExecutionEnv(
     this._delegate,
     CubeSpec? spec, {
@@ -51,7 +58,17 @@ final class SandboxedExecutionEnv implements ExecutionEnv, BackgroundShell {
     CubeFsProbe? pathProbe,
     String? os,
     void Function(String message)? onWarning,
-  }) : _homeDir = homeDir,
+    List<CubeMount> protectedPaths = const [],
+  }) : _protectedPaths = [
+         for (final mount in protectedPaths)
+           CubeMount(
+             path: mount.path.startsWith('/') || mount.path.startsWith('~')
+                 ? mount.path
+                 : '${_delegate.cwd}/${mount.path}',
+             access: mount.access,
+           ),
+       ],
+       _homeDir = homeDir,
        _workspaceRoot = workspaceRoot,
        _pathProbe = pathProbe,
        _os = os,
@@ -65,6 +82,7 @@ final class SandboxedExecutionEnv implements ExecutionEnv, BackgroundShell {
   }
 
   final String? _homeDir;
+  final List<CubeMount> _protectedPaths;
   final ExecutionEnv _delegate;
   final String? _workspaceRoot;
   final CubeFsProbe? _pathProbe;
@@ -77,6 +95,10 @@ final class SandboxedExecutionEnv implements ExecutionEnv, BackgroundShell {
 
   /// The spec currently enforced, or `null` in passthrough mode.
   CubeSpec? get activeSpec => _shellActiveSpec;
+
+  /// The wrapped environment, exposed so outer decorators can traverse the
+  /// real env chain without weakening cube policy or duplicating live state.
+  ExecutionEnv get delegate => _delegate;
 
   /// The backend the shell actually executes with (`null` = passthrough or
   /// a refused kernel spec): hosts display/audit what actually ran.
@@ -113,6 +135,18 @@ final class SandboxedExecutionEnv implements ExecutionEnv, BackgroundShell {
       return bg.backgroundJobsSupported;
     }
     return false;
+  }
+
+  /// gh-2497: the cube constrains WHAT runs, not which shell binary is
+  /// behind `sh` — the flavor forwards through the delegate; a
+  /// non-reporting delegate answers the honest `unknown`.
+  @override
+  Future<ShellFlavor> shellFlavor() async {
+    final delegate = _delegate;
+    if (delegate case final ShellFlavorReporting reporting) {
+      return reporting.shellFlavor();
+    }
+    return ShellFlavor.unknown;
   }
 
   @override
@@ -183,16 +217,17 @@ final class SandboxedExecutionEnv implements ExecutionEnv, BackgroundShell {
   /// pick it up on their next call.
   void updateSpec(CubeSpec spec) {
     _shellSpec = spec;
+    final enforced = enforcedSpec(spec);
     _guard = CubeFsGuard(
       _delegate,
-      spec,
+      enforced,
       homeDir: _homeDir,
       workspaceRoot: _workspaceRoot,
       pathProbe: _pathProbe,
     );
     _shell = SandboxedShell(
       _delegate,
-      spec,
+      enforced,
       fs: _delegate,
       os: _os,
       homeDir: _homeDir,
@@ -200,11 +235,25 @@ final class SandboxedExecutionEnv implements ExecutionEnv, BackgroundShell {
       pathProbe: _pathProbe,
     );
     _engine = CubePolicyEngine(
-      spec,
+      enforced,
       homeDir: _homeDir,
       workspaceRoot: _delegate.cwd,
       pathProbe: _pathProbe,
     );
+  }
+
+  /// [spec] as actually enforced: the host protections (with `~` expanded
+  /// for the kernel profile, which cannot) layered on top.
+  CubeSpec enforcedSpec(CubeSpec spec) => spec.withHostProtections([
+    for (final mount in _protectedPaths)
+      CubeMount(path: _expandHome(mount.path), access: mount.access),
+  ]);
+
+  String _expandHome(String path) {
+    final home = _homeDir;
+    if (home == null) return path;
+    if (path == '~') return home;
+    return path.startsWith('~/') ? '$home${path.substring(1)}' : path;
   }
 
   /// Leaves sandbox mode: every operation forwards untouched.

@@ -74,7 +74,13 @@ final class CubeResolver {
         'cube: invalid yaml in $filePath: ${error.message}',
       );
     }
-    return CubeSpec.fromYaml(document, sourcePath: filePath);
+    final absolute = filePath.startsWith('/')
+        ? filePath
+        : '${env.cwd}/$filePath';
+    return CubeSpec.fromYaml(
+      document,
+      sourcePath: filePath,
+    ).withSourcePath(normalizeLexicalPath(absolute));
   }
 
   /// The not-found error for a name lookup: when [name] is a built-in
